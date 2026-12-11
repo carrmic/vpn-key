@@ -1,0 +1,9 @@
+build/
+cls/
+out/
+*.apk
+*.idsig
+*.keystore
+*.p12
+*.pk8
+*.pem

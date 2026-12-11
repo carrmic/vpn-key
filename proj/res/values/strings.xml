@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VPN Key</string>
+    <string name="svc_label">VPN Key for Windscribe</string>
+    <string name="svc_desc">Flips the Windscribe VPN on or off from a remote key without leaving the app you are in, then shows the new IP address.</string>
+</resources>
