@@ -1,6 +1,6 @@
 # VPN Key
 
-VPN Key turns Windscribe on or off from a remote button without leaving the app you are using. It is for Android TV devices, including NVIDIA Shield and the Solaris boombox.
+VPN Key turns Windscribe on or off from a remote button without leaving the app you are using. It is for Android TV devices, and it is optimized for Android TV devices such as NVIDIA Shield.
 
 ## What it does
 
