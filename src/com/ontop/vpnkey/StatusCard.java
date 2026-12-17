@@ -30,7 +30,7 @@ import android.widget.TextView;
  *   [power glyph]  VPN is on        <- title centred on its own; glyph hangs to its left
  *                  198.44.141.75    <- grey
  *             Kansas City (Barbecue) <- white
- *          OK or hotkey to turn off  <- small, pinned to the bottom
+ *          OK to turn off            <- small, pinned to the bottom
  */
 final class StatusCard {
     static final int GREEN = 0xFF6FD08C, RED = 0xFFF07070;

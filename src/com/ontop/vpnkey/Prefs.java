@@ -82,7 +82,7 @@ final class Prefs {
     int triggerAction() { return sp.getInt(K_ACTION, ACTION_TOGGLE); }
     void cycleTriggerAction() { sp.edit().putInt(K_ACTION, (triggerAction() + 1) % ACTION_NAMES.length).apply(); }
 
-    /** Whether the "OK or hotkey to turn off" line is shown on the status card. */
+    /** Whether the "OK to turn off" line is shown on the status card. */
     boolean showHint() { return sp.getBoolean(K_HINT, true); }
     void toggleShowHint() { sp.edit().putBoolean(K_HINT, !showHint()).apply(); }
 

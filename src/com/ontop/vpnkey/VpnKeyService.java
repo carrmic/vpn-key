@@ -34,7 +34,7 @@ import java.util.Set;
  * Triggers: the configured remote key (filtered here), a launch by the Shield's Menu-button
  * mapping (MainActivity forwards it as TRIGGER), or {@code am broadcast -a com.ontop.vpnkey.TOGGLE}.
  * A TRIGGER honours the "trigger key action" setting: toggle at once, or show the current state
- * and wait for OK (Back/anything else leaves the VPN alone).
+ * and wait for OK (Back, the trigger key again, or anything else leaves the VPN alone).
  */
 public class VpnKeyService extends AccessibilityService {
     static final String TAG = "VpnKey";
@@ -93,11 +93,6 @@ public class VpnKeyService extends AccessibilityService {
     /** True while the status card is waiting for OK (toggle) or Back (leave it). */
     private boolean asking;
     private long askShownAt;
-    /** The current card was opened by a Shield Menu-button launch, so Menu is its hotkey. */
-    private boolean askFromMenu;
-    /** After a Menu confirm, keep eating Menu this long so the second tap of a habitual double-tap goes nowhere. */
-    private long menuSwallowUntil;
-    private static final long MENU_SWALLOW_AFTER_CONFIRM_MS = 1000;
     /** Keys whose DOWN we swallowed while asking, so their UP is swallowed too (no orphan key-ups). */
     private final Set<Integer> swallowedDown = new HashSet<>();
     private final Runnable askTimeout = () -> { Log.i(TAG, "ask timed out"); dismissAsk(); };
@@ -155,9 +150,6 @@ public class VpnKeyService extends AccessibilityService {
         if (asking) {
             Boolean handled = onKeyWhileAsking(e, trigger);
             if (handled != null) return handled;
-        } else if (down && k == KeyEvent.KEYCODE_MENU && SystemClock.uptimeMillis() < menuSwallowUntil) {
-            swallowedDown.add(k); // trailing tap of a double-tap that already confirmed
-            return true;
         }
         if (trigger == 0 || k != trigger) return false;
         if (down && e.getRepeatCount() == 0) onTrigger(false);
@@ -165,20 +157,19 @@ public class VpnKeyService extends AccessibilityService {
     }
 
     /**
-     * While the "press OK" card is up: OK or the hotkey again confirms (Menu counts as the hotkey
-     * when the card came from a Menu-button launch), Back/Escape dismisses, Menu is otherwise left
-     * alone, and any other key dismisses the card and goes through to the app. Returns null to
-     * fall through to normal handling.
+     * While the "press OK" card is up: only OK/Enter/D-pad center confirms. Back/Escape or a second
+     * press of the assigned trigger key dismisses without toggling. Menu is never swallowed so a
+     * Shield double-tap mapping can still complete. Any other key dismisses the card and goes
+     * through to the app. Returns null to fall through to normal handling.
      */
     private Boolean onKeyWhileAsking(KeyEvent e, int trigger) {
         int k = e.getKeyCode();
         if (e.getAction() != KeyEvent.ACTION_DOWN) return null;
         boolean first = e.getRepeatCount() == 0;
         boolean ok = k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER || k == KeyEvent.KEYCODE_NUMPAD_ENTER;
-        boolean menuHotkey = k == KeyEvent.KEYCODE_MENU && askFromMenu;
-        if (ok || k == trigger || menuHotkey) {
+        if (ok) {
             swallowedDown.add(k);
-            if (first) confirmAsk(menuHotkey);
+            if (first) confirmAsk();
             return true;
         }
         if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_ESCAPE) {
@@ -186,7 +177,14 @@ public class VpnKeyService extends AccessibilityService {
             if (first) dismissAsk();
             return true;
         }
-        if (k == KeyEvent.KEYCODE_MENU) return null; // the Shield may be mid double-tap; don't interfere
+        // Pass Menu through so a system double-tap on it is not stolen. Do not dismiss: the
+        // second tap of that double-tap is not a VPN decision.
+        if (k == KeyEvent.KEYCODE_MENU) return false;
+        if (trigger != 0 && k == trigger) {
+            swallowedDown.add(k);
+            if (first && SystemClock.uptimeMillis() - askShownAt >= ASK_REPRESS_GUARD_MS) dismissAsk();
+            return true;
+        }
         dismissAsk();
         return null;
     }
@@ -195,23 +193,31 @@ public class VpnKeyService extends AccessibilityService {
 
     /**
      * The trigger: toggle now, or show the state and ask, per setting. {@code fromLaunch} is true
-     * when the Shield's Menu-button mapping launched the app rather than the hotkey being pressed.
+     * when the Shield's Menu-button mapping launched the app rather than the trigger key being pressed.
      */
     void onTrigger(boolean fromLaunch) {
         if (busy) { Log.i(TAG, "trigger ignored: busy"); return; }
-        if (asking) { confirmAsk(fromLaunch); return; }
-        if (prefs.triggerAction() == Prefs.ACTION_ASK) askToToggle(fromLaunch);
+        if (asking) {
+            // Second trigger (assigned key or Menu-mapping launch) is not a confirm.
+            if (SystemClock.uptimeMillis() - askShownAt >= ASK_REPRESS_GUARD_MS) {
+                Log.i(TAG, "ask: trigger dismissed without toggle");
+                dismissAsk();
+            } else {
+                Log.i(TAG, "ask: ignoring bounce");
+            }
+            return;
+        }
+        if (prefs.triggerAction() == Prefs.ACTION_ASK) askToToggle();
         else toggle();
     }
 
     /** Status card with the current state, IP and (if known) location, waiting for OK or Back. */
-    private void askToToggle(boolean fromMenu) {
+    private void askToToggle() {
         asking = true;
-        askFromMenu = fromMenu;
         askShownAt = SystemClock.uptimeMillis();
         swallowedDown.clear();
         final boolean up = isVpnUp();
-        final String prompt = !prefs.showHint() ? null : up ? "OK or hotkey to turn off" : "OK or hotkey to turn on";
+        final String prompt = !prefs.showHint() ? null : up ? "OK to turn off" : "OK to turn on";
         Log.i(TAG, "ask: vpn up=" + up);
         card.showState(up, "Checking IP…", prompt, prefs.cornerGravity());
         h.removeCallbacks(askTimeout);
@@ -225,11 +231,10 @@ public class VpnKeyService extends AccessibilityService {
         });
     }
 
-    /** OK or a second hotkey press: run the toggle, unless the press is just bounce from the first. */
-    private void confirmAsk(boolean viaMenu) {
+    /** OK: run the toggle, unless the press is just bounce from the first trigger. */
+    private void confirmAsk() {
         if (!asking) return;
         if (SystemClock.uptimeMillis() - askShownAt < ASK_REPRESS_GUARD_MS) { Log.i(TAG, "ask: ignoring bounce"); return; }
-        if (viaMenu) menuSwallowUntil = SystemClock.uptimeMillis() + MENU_SWALLOW_AFTER_CONFIRM_MS;
         dismissAsk();
         toggle();
     }

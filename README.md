@@ -4,7 +4,7 @@ VPN Key turns Windscribe on or off from a remote button without leaving the app 
 
 ## What it does
 
-- A chosen remote key can toggle Windscribe, or show the current state and wait for OK.
+- A chosen remote key can toggle Windscribe, or show the current state and wait for OK. Only OK confirms the toggle; pressing the assigned key again leaves the VPN as it is.
 - It switches Windscribe, then returns to the app you were using.
 - It shows whether the VPN is on or off, and the public IP address.
 - Settings cover the trigger key, the status card, and how Windscribe is hidden while it switches.
@@ -16,7 +16,7 @@ It is for turning the VPN on or off from the remote, without opening Windscribe 
 
 ## Install
 
-1. Download `VpnKey_1.34.apk` from the Releases page.
+1. Download `VpnKey_1.35.apk` from the Releases page.
 2. Install it on the Android TV device.
 3. Turn on the VPN Key accessibility service.
 4. Open VPN Key and choose the remote key that should switch Windscribe.
