@@ -133,8 +133,9 @@ final class StatusCard {
 
     void updateState(boolean up, String body, String hintText) {
         if (!shown) return;
+        // The corner card is a fixed size, so the text can change in place. Removing and
+        // re-adding the overlay is what made the status card blink when the IP arrived.
         set("VPN is " + (up ? "on" : "off"), up, body, hintText);
-        attach(cover); // re-add so the window re-measures
     }
 
     void hideAfter(long ms) {
@@ -148,6 +149,8 @@ final class StatusCard {
         try { wm.removeView(root); } catch (Throwable ignored) {}
         shown = false;
     }
+
+    boolean isShown() { return shown; }
 
     boolean isCover() { return shown && cover; }
 
@@ -168,6 +171,7 @@ final class StatusCard {
     // ---- internals -----------------------------------------------------------
 
     private void showCorner(String t, Boolean state, String body, String hintText, int gravity) {
+        boolean alreadyCorner = shown && !cover;
         cover = false;
         set(t, state, body, hintText);
         root.setBackgroundColor(Color.TRANSPARENT);
@@ -180,7 +184,7 @@ final class StatusCard {
         int m = dp(40);
         lp.setMargins(m, m, m, m);
         box.setLayoutParams(lp);
-        attach(false);
+        if (!alreadyCorner) attach(false);
     }
 
     /** {@code state} null hides the glyph; body's first line goes grey, any second line white. */

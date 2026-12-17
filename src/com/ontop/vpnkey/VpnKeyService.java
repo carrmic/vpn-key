@@ -47,8 +47,8 @@ public class VpnKeyService extends AccessibilityService {
     /** How long the "press OK to toggle" card waits before giving OK/Back back to the app. */
     private static final long ASK_TIMEOUT_MS = 6000;
     /**
-     * A confirm press this soon after the card appeared is a reflexive double-tap, not a decision:
-     * the user cannot have read the card yet. Quick double-taps are ~150–250 ms apart.
+     * Ignore a second press of the assigned trigger this soon after the card appeared: it is bounce
+     * from the same physical tap, not a decision to dismiss. OK is a different key and is not gated.
      */
     private static final long ASK_REPRESS_GUARD_MS = 750;
     private static final boolean DEBUG_KEYS = false;
@@ -93,6 +93,12 @@ public class VpnKeyService extends AccessibilityService {
     /** True while the status card is waiting for OK (toggle) or Back (leave it). */
     private boolean asking;
     private long askShownAt;
+    /** True while the after-toggle / Show IP overlay is up (Back dismisses it). */
+    private boolean reporting;
+    private final Runnable resultTimeout = () -> {
+        reporting = false;
+        if (card != null) card.hide();
+    };
     /** Keys whose DOWN we swallowed while asking, so their UP is swallowed too (no orphan key-ups). */
     private final Set<Integer> swallowedDown = new HashSet<>();
     private final Runnable askTimeout = () -> { Log.i(TAG, "ask timed out"); dismissAsk(); };
@@ -150,6 +156,9 @@ public class VpnKeyService extends AccessibilityService {
         if (asking) {
             Boolean handled = onKeyWhileAsking(e, trigger);
             if (handled != null) return handled;
+        } else if (!busy && reporting) {
+            Boolean handled = onKeyWhileResult(e, trigger);
+            if (handled != null) return handled;
         }
         if (trigger == 0 || k != trigger) return false;
         if (down && e.getRepeatCount() == 0) onTrigger(false);
@@ -189,6 +198,43 @@ public class VpnKeyService extends AccessibilityService {
         return null;
     }
 
+    /**
+     * After a toggle (or Show current IP): Back/Escape or the assigned key closes the overlay.
+     * Other keys, including Menu, go through to the app underneath; the card stays until it times
+     * out or Back dismisses it.
+     */
+    private Boolean onKeyWhileResult(KeyEvent e, int trigger) {
+        int k = e.getKeyCode();
+        if (e.getAction() != KeyEvent.ACTION_DOWN) return null;
+        boolean first = e.getRepeatCount() == 0;
+        if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_ESCAPE) {
+            swallowedDown.add(k);
+            if (first) dismissResult();
+            return true;
+        }
+        if (k == KeyEvent.KEYCODE_MENU) return false;
+        if (trigger != 0 && k == trigger) {
+            swallowedDown.add(k);
+            if (first) dismissResult();
+            return true;
+        }
+        return null;
+    }
+
+    private void dismissResult() {
+        if (!reporting) return;
+        reporting = false;
+        h.removeCallbacks(resultTimeout);
+        Log.i(TAG, "result card dismissed");
+        card.hide();
+    }
+
+    private void armResultTimeout() {
+        reporting = true;
+        h.removeCallbacks(resultTimeout);
+        h.postDelayed(resultTimeout, prefs.cardSeconds() * 1000L);
+    }
+
     // ---- public entry points -----------------------------------------------
 
     /**
@@ -207,12 +253,18 @@ public class VpnKeyService extends AccessibilityService {
             }
             return;
         }
+        if (reporting) {
+            dismissResult();
+            return;
+        }
         if (prefs.triggerAction() == Prefs.ACTION_ASK) askToToggle();
         else toggle();
     }
 
     /** Status card with the current state, IP and (if known) location, waiting for OK or Back. */
     private void askToToggle() {
+        reporting = false;
+        h.removeCallbacks(resultTimeout);
         asking = true;
         askShownAt = SystemClock.uptimeMillis();
         swallowedDown.clear();
@@ -231,10 +283,9 @@ public class VpnKeyService extends AccessibilityService {
         });
     }
 
-    /** OK: run the toggle, unless the press is just bounce from the first trigger. */
+    /** OK: run the toggle. */
     private void confirmAsk() {
         if (!asking) return;
-        if (SystemClock.uptimeMillis() - askShownAt < ASK_REPRESS_GUARD_MS) { Log.i(TAG, "ask: ignoring bounce"); return; }
         dismissAsk();
         toggle();
     }
@@ -297,12 +348,14 @@ public class VpnKeyService extends AccessibilityService {
     void showIp() {
         boolean up = isVpnUp();
         card.showState(up, "Checking IP…", null, prefs.cornerGravity());
+        armResultTimeout();
         IpLookup.fetch(h, ip -> {
+            if (!reporting) return;
             String d = ip != null ? ip : "IP lookup failed";
             String loc = up ? prefs.locationFor(ip) : null;
             if (loc != null) d += "\n" + loc;
             card.updateState(up, d, null);
-            card.hideAfter(prefs.cardSeconds() * 1000L);
+            armResultTimeout();
         });
     }
 
@@ -397,7 +450,7 @@ public class VpnKeyService extends AccessibilityService {
         else if (!upNow) prefs.forgetConnection();
         Log.i(TAG, "done: VPN " + (upNow ? "connected " : "disconnected ") + d);
         card.showState(upNow, d.toString(), null, prefs.cornerGravity());
-        card.hideAfter(prefs.cardSeconds() * 1000L);
+        armResultTimeout();
         busy = false;
     }
 
