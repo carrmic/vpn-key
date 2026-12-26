@@ -17,7 +17,7 @@ It is for turning the VPN on or off from the remote, without opening Windscribe 
 
 ## Install
 
-1. Download `VpnKey_1.38.apk` from the Releases page.
+1. Download `VpnKey_1.39.apk` from the Releases page.
 2. Install it on the Android TV device.
 3. Turn on the VPN Key accessibility service.
 4. Open VPN Key and choose the remote key that should switch Windscribe.

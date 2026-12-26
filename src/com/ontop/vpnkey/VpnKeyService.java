@@ -82,6 +82,8 @@ public class VpnKeyService extends AccessibilityService {
     private final Handler h = new Handler(Looper.getMainLooper());
     private Prefs prefs;
     private StatusCard card;
+    private KeyOverlay keys;
+    private String askReturnPkg;
     private ConnectivityManager cm;
     private BroadcastReceiver rcv;
     private boolean busy;
@@ -110,6 +112,7 @@ public class VpnKeyService extends AccessibilityService {
         instance = this;
         prefs = new Prefs(this);
         card = new StatusCard(this, h);
+        keys = new KeyOverlay(this, h, this::onOverlayKey);
         cm = getSystemService(ConnectivityManager.class);
         rcv = new BroadcastReceiver() {
             @Override public void onReceive(Context c, Intent i) {
@@ -130,6 +133,7 @@ public class VpnKeyService extends AccessibilityService {
         instance = null;
         if (rcv != null) try { unregisterReceiver(rcv); } catch (Throwable ignored) {}
         if (card != null) card.hide();
+        if (keys != null) keys.hideNow();
         super.onDestroy();
     }
 
@@ -195,7 +199,34 @@ public class VpnKeyService extends AccessibilityService {
             return true;
         }
         dismissAsk();
+        if (keys != null) keys.hideNow();
         return null;
+    }
+
+    /** Injected keys land on the focused KeyOverlay; physical keys still arrive in onKeyEvent. */
+    private boolean onOverlayKey(KeyEvent e) {
+        if (prefs == null || prefs.capturing()) return false;
+        if (asking) {
+            int k = e.getKeyCode();
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+                boolean ok = k == KeyEvent.KEYCODE_DPAD_CENTER
+                        || k == KeyEvent.KEYCODE_ENTER
+                        || k == KeyEvent.KEYCODE_NUMPAD_ENTER;
+                if (ok) {
+                    confirmAsk();
+                } else if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_ESCAPE) {
+                    dismissAsk();
+                } else if (k == KeyEvent.KEYCODE_MENU) {
+                    return false;
+                } else if (prefs.triggerKey() != 0 && k == prefs.triggerKey()) {
+                    if (SystemClock.uptimeMillis() - askShownAt >= ASK_REPRESS_GUARD_MS) dismissAsk();
+                } else {
+                    dismissAsk();
+                }
+            }
+            return true; // consume DOWN and UP while asking
+        }
+        return true; // eat the UP while hideSoon finishes
     }
 
     /**
@@ -271,7 +302,9 @@ public class VpnKeyService extends AccessibilityService {
         final boolean up = isVpnUp();
         final String prompt = !prefs.showHint() ? null : up ? "OK to turn off" : "OK to turn on";
         Log.i(TAG, "ask: vpn up=" + up);
+        askReturnPkg = activePackage();
         card.showState(up, "Checking IP…", prompt, prefs.cornerGravity());
+        if (keys != null) keys.show();
         h.removeCallbacks(askTimeout);
         h.postDelayed(askTimeout, ASK_TIMEOUT_MS);
         IpLookup.fetch(h, ip -> {
@@ -295,6 +328,7 @@ public class VpnKeyService extends AccessibilityService {
         asking = false;
         h.removeCallbacks(askTimeout);
         card.hide();
+        if (keys != null) keys.hideSoon();
     }
 
     void toggle() {
@@ -303,7 +337,10 @@ public class VpnKeyService extends AccessibilityService {
         busy = true;
         location = null;
         returnPkg = activePackage();
-        if (returnPkg == null || WS.equals(returnPkg) || getPackageName().equals(returnPkg)) returnPkg = lastForegroundPkg;
+        if (returnPkg == null || WS.equals(returnPkg) || getPackageName().equals(returnPkg)) {
+            returnPkg = askReturnPkg != null ? askReturnPkg : lastForegroundPkg;
+        }
+        askReturnPkg = null;
         final boolean wasUp = isVpnUp();
         Log.i(TAG, "toggle start, vpn up=" + wasUp + " from=" + returnPkg);
         String msg = wasUp ? "Disconnecting VPN…" : "Connecting VPN…";
